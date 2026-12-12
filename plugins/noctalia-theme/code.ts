@@ -196,7 +196,9 @@ const ROLE_MAP: Array<[string, string, number?]> = [
     ["--muted", "on_surface_variant"],
     ["--muted-highlight", "on_surface"],
     ["--media-accent-color", "primary"],
-    ["--brand", "primary_container"],
+    // A selection border: `primary_container` is a surface role and disappears
+    // against the background in light palettes.
+    ["--brand", "primary"],
 ]
 
 function buildCss(tokens: Record<string, string>): string {
@@ -269,7 +271,6 @@ function hash(text: string): string {
         const pathRef = ctx.fieldRef<string>(DEFAULT_PATH)
 
         let lastSignature = ""
-        let lastMode = ""
         let lastError = ""
         let homeDir = ""
         let polling = false
@@ -378,18 +379,6 @@ function hash(text: string): string {
             styleId = style.id
         }
 
-        /** Keeps the document's colour scheme in step with the Noctalia theme. */
-        async function syncMode(mode: string) {
-            if (!mode || mode === lastMode) return
-            const html = await ctx.dom.queryOne("html")
-            if (!html) return
-            const current = (await html.getAttribute("class")) || ""
-            const classes = current.split(/\s+/).filter((c) => c && c !== "dark" && c !== "light")
-            classes.push(mode)
-            html.setAttribute("class", classes.join(" "))
-            lastMode = mode
-        }
-
         /**
          * The paths to try, in order. A "~" path is resolved against the server's
          * home, so the same setting works whether Seanime runs on the desktop
@@ -457,7 +446,6 @@ function hash(text: string): string {
             }
             try {
                 await applyCss(css)
-                await syncMode(tokens["nt-mode"])
             } catch (error) {
                 report(`Apply failed: ${(error as Error).message}`)
                 return
@@ -491,6 +479,15 @@ function hash(text: string): string {
             }
         }
 
+        /**
+         * Forces the next refresh to re-read the palette and re-inject the
+         * stylesheet, e.g. when a client reloads and its DOM lost the style.
+         */
+        const reapply = () => {
+            lastSignature = ""
+            void poll()
+        }
+
         setup("tray", () => createTray())
 
         setup("storage", () => {
@@ -508,8 +505,7 @@ function hash(text: string): string {
         setup("dom ready", () => ctx.dom.onReady(reapply))
 
         // A client that reloads (or a second client) re-claims the main tab.
-        // onMainTabReady is exposed by the runtime but missing from the
-        // published types, hence the cast.
+        // Guarded because older runtimes may not expose the hook.
         setup("main tab ready", () => {
             const dom = ctx.dom as unknown as { onMainTabReady?: (cb: () => void) => void }
             dom.onMainTabReady?.(reapply)
